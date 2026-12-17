@@ -1,133 +1,241 @@
-import { getAllMovies, getMovieById } from "../../src/services/movies";
-import { getMoviesDB } from "../../src/db/connections";
+import { createMovieService } from "../../src/services/movies";
+import { MovieRepository } from "../../src/repositories/movie.repository";
+import { MovieRow } from "../../src/types/movie";
+import { parsePage } from "../../src/lib/pagination";
+import {
+  Rating,
+  RatingsProvider,
+} from "../../src/providers/ratings/ratings-provider";
 
-// Mock the database connection
-jest.mock("../../src/db/connections");
-const mockGetMoviesDB = getMoviesDB as jest.MockedFunction<typeof getMoviesDB>;
+const movieRow = (overrides: Partial<MovieRow> = {}): MovieRow => ({
+  movieId: 1,
+  imdbId: "tt0000001",
+  title: "Test Movie",
+  overview: null,
+  productionCompanies: null,
+  releaseDate: "2020-01-01",
+  budget: null,
+  revenue: null,
+  runtime: null,
+  language: null,
+  genres: null,
+  status: null,
+  ...overrides,
+});
 
 describe("Movies Service", () => {
-  let mockDb: any;
+  let movieRepository: jest.Mocked<MovieRepository>;
+  let service: ReturnType<typeof createMovieService>;
+  let ratingsProviders: RatingsProvider[];
 
   beforeEach(() => {
-    mockDb = {
-      all: jest.fn(),
-      get: jest.fn(),
+    movieRepository = {
+      list: jest.fn(),
+      count: jest.fn(),
+      findById: jest.fn(),
     };
-    mockGetMoviesDB.mockResolvedValue(mockDb);
+    ratingsProviders = [];
+    service = createMovieService({ movieRepository, ratingsProviders });
   });
 
-  afterEach(() => {
-    jest.clearAllMocks();
-  });
+  describe("listMovies", () => {
+    it("maps rows to list items with pagination", async () => {
+      movieRepository.list.mockResolvedValue([
+        movieRow({
+          movieId: 2,
+          imdbId: "tt0094675",
+          title: "Ariel",
+          genres: '[{"id": 18, "name": "Drama"}, {"id": 80, "name": "Crime"}]',
+          releaseDate: "1988-10-21",
+          budget: 0,
+        }),
+        movieRow({ movieId: 5, imdbId: "", releaseDate: "", budget: 4000000 }),
+      ]);
+      movieRepository.count.mockResolvedValue(51);
 
-  // NOTE: Here are some tests to get you started.
-  // Please note that writing your own automated tests is not required for this task,
-  // but you can use them to help understand your code's testability and functionality.
+      const result = await service.listMovies({ order: "asc" }, parsePage("2"));
 
-  describe("getAllMovies", () => {
-    it("should return all movies successfully", async () => {
-      const mockMovies = [
-        { movieId: 1, title: "Test Movie 1", year: 2020 },
-        { movieId: 2, title: "Test Movie 2", year: 2021 },
-      ];
-
-      mockDb.all.mockImplementation(
-        (query: string, params: any[], callback: Function) => {
-          callback(null, mockMovies);
-        }
-      );
-
-      const result = await getAllMovies();
-      expect(result).toEqual(mockMovies);
+      expect(movieRepository.list).toHaveBeenCalledWith({
+        order: "asc",
+        limit: 50,
+        offset: 50,
+      });
+      expect(movieRepository.count).toHaveBeenCalledWith({});
+      expect(result).toEqual({
+        data: [
+          {
+            movieId: 2,
+            imdbId: "tt0094675",
+            title: "Ariel",
+            genres: ["Drama", "Crime"],
+            releaseDate: "1988-10-21",
+            budget: null,
+          },
+          {
+            movieId: 5,
+            imdbId: null,
+            title: "Test Movie",
+            genres: [],
+            releaseDate: null,
+            budget: "$4,000,000",
+          },
+        ],
+        pagination: { page: 2, pageSize: 50, total: 51, totalPages: 2 },
+      });
     });
 
-    it("should handle database errors", async () => {
-      const mockError = new Error("Database connection failed");
+    it("returns an empty page past the end", async () => {
+      movieRepository.list.mockResolvedValue([]);
+      movieRepository.count.mockResolvedValue(10);
 
-      mockDb.all.mockImplementation(
-        (query: string, params: any[], callback: Function) => {
-          callback(mockError, null);
-        }
+      const result = await service.listMovies({ order: "asc" }, parsePage("5"));
+      expect(result.data).toEqual([]);
+      expect(result.pagination.total).toBe(10);
+    });
+
+    it("passes filters to both list and count, order only to list", async () => {
+      movieRepository.list.mockResolvedValue([]);
+      movieRepository.count.mockResolvedValue(0);
+
+      await service.listMovies(
+        { year: 1999, genre: "Drama", order: "desc" },
+        parsePage(undefined)
       );
 
-      await expect(getAllMovies()).rejects.toThrow(
+      expect(movieRepository.list).toHaveBeenCalledWith({
+        year: 1999,
+        genre: "Drama",
+        order: "desc",
+        limit: 50,
+        offset: 0,
+      });
+      expect(movieRepository.count).toHaveBeenCalledWith({
+        year: 1999,
+        genre: "Drama",
+      });
+    });
+
+    it("should propagate repository errors", async () => {
+      movieRepository.list.mockRejectedValue(
+        new Error("Database connection failed")
+      );
+      movieRepository.count.mockResolvedValue(0);
+
+      await expect(
+        service.listMovies({ order: "asc" }, parsePage(undefined))
+      ).rejects.toThrow(
         "Database connection failed"
       );
     });
-
-    it("should return empty array when no movies found", async () => {
-      mockDb.all.mockImplementation(
-        (query: string, params: any[], callback: Function) => {
-          callback(null, []);
-        }
-      );
-
-      const result = await getAllMovies();
-
-      expect(result).toEqual([]);
-    });
   });
 
-  describe("getMovieById", () => {
-    it("should return a movie by id successfully", async () => {
-      const mockMovie = { movieId: 1, title: "Test Movie", year: 2020 };
-
-      mockDb.get.mockImplementation(
-        (query: string, params: any[], callback: Function) => {
-          callback(null, mockMovie);
-        }
-      );
-
-      const result = await getMovieById(1);
-
-      expect(mockDb.get).toHaveBeenCalledWith(
-        "SELECT * FROM movies WHERE movieId = ?;",
-        [1],
-        expect.any(Function)
-      );
-      expect(result).toEqual(mockMovie);
+  describe("getMovieDetails", () => {
+    const localRating: Rating = {
+      source: "Average user rating",
+      provider: "Ratings API (local)",
+      score: 3.9,
+      maxScore: 5,
+      display: "3.9/5",
+      votes: 10,
+    };
+    const rtRating: Rating = {
+      source: "Rotten Tomatoes",
+      provider: "OMDB",
+      score: 87,
+      maxScore: 100,
+      display: "87%",
+    };
+    const provider = (name: string, impl: RatingsProvider["getRating"]) => ({
+      name,
+      getRating: jest.fn(impl),
     });
 
-    it("should display budget in USD format", async () => {
-      const mockMovie = {
-        movieId: 1,
-        title: "Test Movie",
-        year: 2020,
-        budget: 50000000,
-      };
-
-      mockDb.get.mockImplementation(
-        (query: string, params: any[], callback: Function) => {
-          callback(null, mockMovie);
-        }
+    it("maps the row to the details shape with ratings from every provider", async () => {
+      movieRepository.findById.mockResolvedValue(
+        movieRow({
+          movieId: 2,
+          imdbId: "tt0094675",
+          title: "Ariel",
+          overview: "A Finnish coal miner...",
+          productionCompanies:
+            '[{"name": "Villealfa Filmproduction Oy", "id": 2303}]',
+          releaseDate: "1988-10-21",
+          budget: 0,
+          runtime: 69,
+          language: "fi",
+          genres: '[{"id": 18, "name": "Drama"}]',
+        })
       );
+      const local = provider("local", async () => localRating);
+      const omdb = provider("omdb", async () => rtRating);
+      ratingsProviders.push(local, omdb);
 
-      const result = await getMovieById(1);
-      expect(result.budget).toBe("$50,000,000");
+      const result = await service.getMovieDetails(2);
+
+      expect(local.getRating).toHaveBeenCalledWith({ movieId: 2, imdbId: "tt0094675" });
+      expect(result).toEqual({
+        movieId: 2,
+        imdbId: "tt0094675",
+        title: "Ariel",
+        description: "A Finnish coal miner...",
+        releaseDate: "1988-10-21",
+        budget: null,
+        runtime: 69,
+        genres: ["Drama"],
+        originalLanguage: "fi",
+        productionCompanies: ["Villealfa Filmproduction Oy"],
+        ratings: [localRating, rtRating],
+      });
     });
 
-    it("should return null when movie not found", async () => {
-      mockDb.get.mockImplementation(
-        (query: string, params: any[], callback: Function) => {
-          callback(null, null);
-        }
-      );
+    it("formats a known budget in USD", async () => {
+      movieRepository.findById.mockResolvedValue(movieRow({ budget: 50000000 }));
 
-      const result = await getMovieById(999);
-
-      expect(result).toBeNull();
+      const result = await service.getMovieDetails(1);
+      expect(result?.budget).toBe("$50,000,000");
     });
 
-    it("should handle database errors", async () => {
-      const mockError = new Error("Database query failed");
-
-      mockDb.get.mockImplementation(
-        (query: string, params: any[], callback: Function) => {
-          callback(mockError, null);
-        }
+    it("leaves out sources with no rating", async () => {
+      movieRepository.findById.mockResolvedValue(movieRow());
+      ratingsProviders.push(
+        provider("local", async () => null),
+        provider("omdb", async () => rtRating)
       );
 
-      await expect(getMovieById(1)).rejects.toThrow("Database query failed");
+      const result = await service.getMovieDetails(1);
+      expect(result?.ratings).toEqual([rtRating]);
+    });
+
+    it("leaves out a failing source without failing the request", async () => {
+      const warn = jest.spyOn(console, "warn").mockImplementation(() => {});
+      movieRepository.findById.mockResolvedValue(movieRow());
+      ratingsProviders.push(
+        provider("local", async () => localRating),
+        provider("omdb", async () => {
+          throw new Error("OMDB down");
+        })
+      );
+
+      const result = await service.getMovieDetails(1);
+
+      expect(result?.ratings).toEqual([localRating]);
+      expect(warn).toHaveBeenCalled();
+      warn.mockRestore();
+    });
+
+    it("returns null and skips providers when the movie doesn't exist", async () => {
+      movieRepository.findById.mockResolvedValue(undefined);
+      const local = provider("local", async () => localRating);
+      ratingsProviders.push(local);
+
+      await expect(service.getMovieDetails(999)).resolves.toBeNull();
+      expect(local.getRating).not.toHaveBeenCalled();
+    });
+
+    it("should propagate repository errors", async () => {
+      movieRepository.findById.mockRejectedValue(new Error("Database query failed"));
+
+      await expect(service.getMovieDetails(1)).rejects.toThrow("Database query failed");
     });
   });
 });

@@ -1,24 +1,34 @@
 import { Request, Response } from "express";
-import * as movieService from "../services/movies";
+import { MovieService } from "../services/movies";
+import { NotFoundError } from "../lib/http-error";
+import { parsePage } from "../lib/pagination";
+import {
+  parseGenre,
+  parseId,
+  parseOrder,
+  parseYear,
+} from "../lib/query-params";
 
-export const getMovies = async (req: Request, res: Response) => {
-  try {
-    const movies = await movieService.getAllMovies();
-    res.json(movies);
-  } catch (error) {
-    res.status(500).json({ error: (error as Error).message });
-  }
-};
+export const createMoviesController = (movieService: MovieService) => ({
+  // GET /movies?page=&year=&genre=&order=asc|desc
+  async getMovies(req: Request, res: Response) {
+    const query = {
+      year: parseYear(req.query.year),
+      genre: parseGenre(req.query.genre),
+      order: parseOrder(req.query.order),
+    };
+    const page = parsePage(req.query.page);
+    res.json(await movieService.listMovies(query, page));
+  },
 
-export const getMovieById = async (req: Request, res: Response) => {
-  try {
-    const movie = await movieService.getMovieById(parseInt(req.params.id));
+  // GET /movies/:id
+  async getMovieById(req: Request, res: Response) {
+    const movie = await movieService.getMovieDetails(parseId(req.params.id));
     if (!movie) {
-      res.status(404).json({ error: "Movie not found" });
-      return;
+      throw new NotFoundError("Movie not found");
     }
     res.json(movie);
-  } catch (error) {
-    res.status(500).json({ error: (error as Error).message });
-  }
-};
+  },
+});
+
+export type MoviesController = ReturnType<typeof createMoviesController>;

@@ -1,17 +1,21 @@
 "use strict";
 
-import express from "express";
-import routes from "./routes";
+import { config } from "./config";
+import { createApp } from "./app";
+import { closeAllConnections } from "./db/connections";
+import { buildControllers } from "./container";
 
-const app = express();
-const PORT = process.env.PORT || 3000;
+const app = createApp(buildControllers());
 
-// Middleware
-app.use(express.json());
-
-// Routes
-app.use("/", routes);
-
-app.listen(PORT, () => {
-  console.log(`Server is running on http://localhost:${PORT}`);
+const server = app.listen(config.port, () => {
+  console.log(`Server is running on http://localhost:${config.port}`);
 });
+
+const shutdown = () => {
+  server.close(() => {
+    closeAllConnections().finally(() => process.exit(0));
+  });
+};
+
+process.on("SIGINT", shutdown);
+process.on("SIGTERM", shutdown);

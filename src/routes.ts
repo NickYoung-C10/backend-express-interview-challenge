@@ -1,21 +1,24 @@
 import { Router, Request, Response } from "express";
-import * as movies from "./controllers/movies.controller";
+import { MoviesController } from "./controllers/movies.controller";
+import { asyncHandler } from "./middleware/async-handler";
 
-const router = Router();
+export interface RouteControllers {
+  movies: MoviesController;
+}
 
-// A route to check the health of the API
-router.get("/heartbeat", (req: Request, res: Response) => {
-  res.json({ message: "Welcome to the movie API!" });
-});
+export const createRoutes = ({ movies }: RouteControllers): Router => {
+  const router = Router();
 
-// A route to get a movie by id
-router.get("/movies/:id", (req: Request, res: Response) => {
-  movies.getMovieById(req, res);
-});
+  // A route to check the health of the API
+  router.get("/heartbeat", (req: Request, res: Response) => {
+    res.json({ message: "Welcome to the movie API!" });
+  });
 
-// A route to get all movies
-router.get("/movies", (req: Request, res: Response) => {
-  movies.getMovies(req, res);
-});
+  // A route to get a movie by id
+  router.get("/movies/:id", asyncHandler(movies.getMovieById));
 
-export default router;
+  // A route to get all movies
+  router.get("/movies", asyncHandler(movies.getMovies));
+
+  return router;
+};
